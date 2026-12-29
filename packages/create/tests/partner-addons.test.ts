@@ -619,4 +619,99 @@ describe('partner add-on scaffolds', () => {
       expect(viteConfig).not.toContain('external:')
     },
   )
+
+  it('wires Apollo Client into the React Start router and keeps demo imports valid for verbatimModuleSyntax', async () => {
+    const output = await generateApp(createReactFrameworkDefinition(), [
+      'apollo-client',
+    ])
+    const router = output.files['src/router.tsx']
+    const demo = output.files['src/routes/demo.apollo-client.tsx']
+
+    expect(router).toContain(
+      "from '@apollo/client-integration-tanstack-start'",
+    )
+    expect(router).toContain("import { HttpLink } from '@apollo/client'")
+    expect(router).toContain('const apolloClient = new ApolloClient({')
+    expect(router).toContain('...routerWithApolloClient.defaultContext')
+    expect(router).toContain('return routerWithApolloClient(router, apolloClient)')
+    expect(router).not.toContain('...context')
+    expect(router).not.toContain('context: {} as any')
+
+    expect(demo).toContain("import { gql } from '@apollo/client'")
+    expect(demo).toContain(
+      "import type { TypedDocumentNode } from '@apollo/client'",
+    )
+    expect(demo).toContain(
+      'continents: Array<{ __typename: string; code: string; name: string }>',
+    )
+    expect(demo).not.toContain("import React from 'react'")
+  })
+
+  it('composes Apollo Client with TanStack Query and tRPC in the React Start router', async () => {
+    const queryOutput = await generateApp(createReactFrameworkDefinition(), [
+      'apollo-client',
+      'tanstack-query',
+    ])
+    const queryRouter = queryOutput.files['src/router.tsx']
+
+    expect(queryRouter).toContain('const apolloClient = new ApolloClient({')
+    expect(queryRouter).toContain('const context = getContext()')
+    expect(queryRouter).toMatch(
+      /context:\s*\{\s*\.\.\.context,\s*\.\.\.routerWithApolloClient\.defaultContext,\s*\}/,
+    )
+    expect(queryRouter).toContain(
+      'setupRouterSsrQueryIntegration({ router, queryClient: context.queryClient })',
+    )
+    expect(queryRouter).toContain(
+      'return routerWithApolloClient(router, apolloClient)',
+    )
+
+    const trpcOutput = await generateApp(createReactFrameworkDefinition(), [
+      'apollo-client',
+      'tRPC',
+    ])
+    const trpcRouter = trpcOutput.files['src/router.tsx']
+
+    expect(trpcRouter).toMatch(
+      /context:\s*\{\s*\.\.\.context,\s*\.\.\.routerWithApolloClient\.defaultContext,\s*\}/,
+    )
+    expect(trpcRouter).toContain('<TanstackQueryProvider context={context}>')
+    expect(trpcRouter).toContain(
+      'setupRouterSsrQueryIntegration({ router, queryClient: context.queryClient })',
+    )
+    expect(trpcRouter).toContain(
+      'return routerWithApolloClient(router, apolloClient)',
+    )
+  })
+
+  it.each([
+    [['neon', 'prisma']],
+    [['prisma', 'neon']],
+    [['neon', 'prisma', 'better-auth']],
+  ])(
+    'keeps Neon and Prisma client modules separate independent of selection order: %j',
+    async (addOnIds) => {
+      const output = await generateApp(
+        createReactFrameworkDefinition(),
+        addOnIds,
+        { prisma: { database: 'postgres' } },
+      )
+
+      expect(output.files['src/lib/neon.ts']).toContain(
+        'export async function getClient()',
+      )
+      expect(output.files['src/db.ts']).toContain('export const prisma =')
+      expect(output.files['src/routes/demo/neon.tsx']).toContain(
+        "import { getClient } from '#/lib/neon'",
+      )
+      expect(output.files['src/routes/demo/prisma.tsx']).toContain(
+        "import { prisma } from '#/db'",
+      )
+      if (addOnIds.includes('better-auth')) {
+        expect(output.files['src/lib/auth.ts']).toContain(
+          "import { prisma } from '../db'",
+        )
+      }
+    },
+  )
 })
